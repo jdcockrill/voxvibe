@@ -63,6 +63,10 @@ class VoxVibeService(QObject):
         elif backend == "faster-whisper":
             logger.info("Creating WhisperTranscriber")
             return WhisperTranscriber(self.config.transcription)
+        elif backend == "streaming":
+            logger.info("Creating StreamingTranscriber")
+            from .transcription.streaming_transcriber import StreamingTranscriber
+            return StreamingTranscriber(self.config.transcription)
         else:
             logger.warning(f"Unknown transcription backend '{backend}', defaulting to faster-whisper")
             return WhisperTranscriber(self.config.transcription)
@@ -202,14 +206,54 @@ class VoxVibeService(QObject):
             self.window_manager.store_current_window()
             logger.info("Stored current window for later focus")
 
-            # Start recording
-            self.audio_recorder.start_recording()
+            # Check if we're using streaming transcription
+            is_streaming = (self.config.transcription.backend == "streaming" or 
+                          (hasattr(self.config.transcription, 'streaming') and 
+                           self.config.transcription.streaming.enabled))
+
+            if is_streaming and hasattr(self.transcriber, 'start_streaming'):
+                # Start streaming mode
+                logger.info("Starting streaming transcription mode")
+                self.transcriber.start_streaming()
+                
+                # Start recording with streaming callback
+                self.audio_recorder.start_recording(
+                    streaming=True,
+                    chunk_callback=self.transcriber.insert_audio_chunk
+                )
+                
+                # Connect to event bus for real-time updates
+                from .event_bus import get_event_bus
+                event_bus = get_event_bus()
+                event_bus.final_transcript.connect(self._handle_streaming_final_transcript)
+                
+            else:
+                # Start traditional batch recording
+                self.audio_recorder.start_recording()
+                
             logger.info("Recording started")
 
         except Exception as e:
             logger.error(f"Failed to start recording: {e}")
             if self.state_manager:
                 self.state_manager.set_error(f"Failed to start recording: {e}")
+
+    def _handle_streaming_final_transcript(self, text: str, start_time: float, end_time: float):
+        """Handle final transcript from streaming transcription"""
+        try:
+            if text and text.strip():
+                # Apply post-processing if enabled
+                processed_text = self._apply_post_processing(text.strip())
+                
+                # Complete processing with final text
+                if self.state_manager:
+                    self.state_manager.complete_processing(processed_text)
+                logger.info(f"Streaming transcription completed: {processed_text[:50]}...")
+            else:
+                logger.warning("Empty streaming transcription")
+                
+        except Exception as e:
+            logger.exception(f"Error handling streaming transcript: {e}")
 
     def _do_stop_recording_workflow(self):
         """Execute the recording stop workflow without state management"""
@@ -220,30 +264,53 @@ class VoxVibeService(QObject):
             return
 
         try:
-            # Stop recording and get audio data
-            audio_data = self.audio_recorder.stop_recording()
+            # Check if we're using streaming transcription
+            is_streaming = (self.config.transcription.backend == "streaming" or 
+                          (hasattr(self.config.transcription, 'streaming') and 
+                           self.config.transcription.streaming.enabled))
 
-            if audio_data is None or len(audio_data) == 0:
-                logger.warning("No audio data recorded")
-                if self.state_manager:
-                    self.state_manager.set_error("No audio data recorded")
-                return
-
-            # Transcribe audio
-            transcription = self.transcriber.transcribe(audio_data)
-
-            if transcription and transcription.strip():
-                # Apply post-processing if enabled
-                processed_text = self._apply_post_processing(transcription.strip())
+            if is_streaming and hasattr(self.transcriber, 'stop_streaming'):
+                # Stop streaming mode - final transcript handled by event
+                logger.info("Stopping streaming transcription mode")
+                self.transcriber.stop_streaming()
                 
-                # Complete processing with final text
-                if self.state_manager:
-                    self.state_manager.complete_processing(processed_text)
-                logger.info(f"Transcription completed: {processed_text[:50]}...")
+                # Stop recording
+                self.audio_recorder.stop_recording()
+                
+                # Disconnect from event bus
+                from .event_bus import get_event_bus
+                event_bus = get_event_bus()
+                try:
+                    event_bus.final_transcript.disconnect(self._handle_streaming_final_transcript)
+                except:
+                    pass  # May not be connected
+                
             else:
-                logger.warning("No transcription generated")
-                if self.state_manager:
-                    self.state_manager.set_error("No transcription generated")
+                # Traditional batch processing
+                # Stop recording and get audio data
+                audio_data = self.audio_recorder.stop_recording()
+
+                if audio_data is None or len(audio_data) == 0:
+                    logger.warning("No audio data recorded")
+                    if self.state_manager:
+                        self.state_manager.set_error("No audio data recorded")
+                    return
+
+                # Transcribe audio
+                transcription = self.transcriber.transcribe(audio_data)
+
+                if transcription and transcription.strip():
+                    # Apply post-processing if enabled
+                    processed_text = self._apply_post_processing(transcription.strip())
+                    
+                    # Complete processing with final text
+                    if self.state_manager:
+                        self.state_manager.complete_processing(processed_text)
+                    logger.info(f"Batch transcription completed: {processed_text[:50]}...")
+                else:
+                    logger.warning("No transcription generated")
+                    if self.state_manager:
+                        self.state_manager.set_error("No transcription generated")
 
         except Exception as e:
             logger.error(f"Failed during recording processing: {e}")
