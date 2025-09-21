@@ -37,6 +37,20 @@ class VoxtralConfig:
 
 
 @dataclass
+class StreamingConfig:
+    """Configuration for streaming transcription."""
+    enabled: bool = False
+    chunk_size: float = 0.32  # 320ms chunks
+    overlap_size: float = 0.16  # 160ms overlap between chunks
+    max_window_size: float = 10.0  # Maximum audio window in seconds
+    min_speech_length: float = 0.5  # Minimum speech length to process (500ms)
+    use_vad: bool = True  # Use Voice Activity Detection
+    vad_threshold: float = 0.5  # VAD confidence threshold
+    emit_partial: bool = True  # Emit partial transcripts
+    partial_delay: float = 0.5  # Delay before emitting partial transcripts
+
+
+@dataclass
 class PostProcessingConfig:
     """Configuration for post-processing transcribed text."""
     enabled: bool = True
@@ -48,9 +62,10 @@ class PostProcessingConfig:
 @dataclass
 class TranscriptionConfig:
     """Configuration for transcription backend and models."""
-    backend: Literal["faster-whisper", "voxtral"] = "faster-whisper"
+    backend: Literal["faster-whisper", "voxtral", "streaming"] = "faster-whisper"
     faster_whisper: FasterWhisperConfig = field(default_factory=FasterWhisperConfig)
     voxtral: VoxtralConfig = field(default_factory=VoxtralConfig)
+    streaming: StreamingConfig = field(default_factory=StreamingConfig)
 
 
 @dataclass
@@ -199,9 +214,10 @@ def _parse_config(config_data: dict) -> VoxVibeConfig:
         logging_data = config_data.get('logging', {})
         post_processing_data = config_data.get('post_processing', {})
         
-        # Handle nested faster-whisper and voxtral config with backward compatibility
+        # Handle nested faster-whisper, voxtral, and streaming config with backward compatibility
         faster_whisper_data = transcription_data.pop('faster_whisper', {})
         voxtral_data = transcription_data.pop('voxtral', {})
+        streaming_data = transcription_data.pop('streaming', {})
         
         # Handle backward compatibility: check if post_processing is still nested under transcription
         if 'post_processing' in transcription_data:
@@ -219,6 +235,7 @@ def _parse_config(config_data: dict) -> VoxVibeConfig:
         transcription_config = TranscriptionConfig(**transcription_data)
         transcription_config.faster_whisper = FasterWhisperConfig(**faster_whisper_data)
         transcription_config.voxtral = VoxtralConfig(**voxtral_data)
+        transcription_config.streaming = StreamingConfig(**streaming_data)
         
         # Create config objects
         return VoxVibeConfig(
@@ -258,7 +275,7 @@ def create_default_config() -> Path:
     default_config = '''# VoxVibe Configuration File
 
 [transcription]
-# Options: "faster-whisper", "voxtral", default: "faster-whisper"
+# Options: "faster-whisper", "voxtral", "streaming", default: "faster-whisper"
 # backend = "faster-whisper"  
 
 [transcription.faster_whisper]
@@ -283,6 +300,34 @@ def create_default_config() -> Path:
 
 # Mistral API key (required for Voxtral backend)
 # api_key = "your-mistral-api-key"
+
+[transcription.streaming]
+# Enable real-time streaming transcription
+# enabled = false
+
+# Audio chunk size in seconds for streaming (≤ 0.32 recommended)
+# chunk_size = 0.32
+
+# Overlap between chunks in seconds
+# overlap_size = 0.16
+
+# Maximum audio window size in seconds
+# max_window_size = 10.0
+
+# Minimum speech length to process in seconds
+# min_speech_length = 0.5
+
+# Use Voice Activity Detection
+# use_vad = true
+
+# VAD confidence threshold (0.0-1.0)
+# vad_threshold = 0.5
+
+# Emit partial transcripts during streaming
+# emit_partial = true
+
+# Delay before emitting partial transcripts in seconds
+# partial_delay = 0.5
 
 [post_processing]
 # Enable post-processing with LLM to improve transcription quality

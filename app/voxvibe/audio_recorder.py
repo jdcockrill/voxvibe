@@ -1,7 +1,8 @@
 import logging
 import queue
 import threading
-from typing import Optional
+import time
+from typing import Optional, Callable
 
 import numpy as np
 import sounddevice as sd
@@ -20,17 +21,31 @@ class AudioRecorder:
         self.audio_queue = queue.Queue()
         self.recording_thread = None
 
+        # Streaming support
+        self.is_streaming = False
+        self.chunk_callback = None
+        self.chunk_size = 0.32  # 320ms chunks for streaming
+        self.chunk_samples = int(self.chunk_size * self.sample_rate)
+
         # Set default device to None to use system default
         sd.default.samplerate = self.sample_rate
         sd.default.channels = self.channels
         sd.default.dtype = np.float32
 
-    def start_recording(self):
-        """Start recording audio from the default microphone"""
+    def start_recording(self, streaming: bool = False, chunk_callback: Optional[Callable[[np.ndarray], None]] = None):
+        """
+        Start recording audio from the default microphone
+        
+        Args:
+            streaming: If True, enable streaming mode with chunk callbacks
+            chunk_callback: Function to call for each audio chunk in streaming mode
+        """
         if self.is_recording:
             return
 
         self.is_recording = True
+        self.is_streaming = streaming
+        self.chunk_callback = chunk_callback
         self.audio_queue = queue.Queue()
 
         # Start recording in a separate thread
@@ -44,11 +59,32 @@ class AudioRecorder:
             if status:
                 logger.warning(f"Audio callback status: {status}")
             if self.is_recording:
+                # Store audio data for batch processing
                 self.audio_queue.put(indata.copy())
+                
+                # Handle streaming mode
+                if self.is_streaming and self.chunk_callback:
+                    # Convert to mono if stereo
+                    audio_chunk = indata.copy()
+                    if audio_chunk.ndim > 1:
+                        audio_chunk = np.mean(audio_chunk, axis=1)
+                    
+                    # Call chunk callback for streaming processing
+                    try:
+                        self.chunk_callback(audio_chunk)
+                    except Exception as e:
+                        logger.exception(f"Error in chunk callback: {e}")
 
         try:
+            # Use smaller block size for streaming to reduce latency
+            block_size = self.chunk_samples if self.is_streaming else None
+            
             with sd.InputStream(
-                callback=audio_callback, samplerate=self.sample_rate, channels=self.channels, dtype=np.float32
+                callback=audio_callback, 
+                samplerate=self.sample_rate, 
+                channels=self.channels, 
+                dtype=np.float32,
+                blocksize=block_size
             ):
                 while self.is_recording:
                     sd.sleep(100)  # Sleep for 100ms
@@ -61,6 +97,8 @@ class AudioRecorder:
             return None
 
         self.is_recording = False
+        self.is_streaming = False
+        self.chunk_callback = None
 
         # Wait for recording thread to finish
         if self.recording_thread:
