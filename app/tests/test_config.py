@@ -262,20 +262,17 @@ def test_get_config_success(mocker: "MockerFixture") -> None:
     mock_load_config.assert_called_once()
 
 
-def test_get_config_failure_creates_default(mocker: "MockerFixture") -> None:
-    """Test get_config creates default config when loading fails."""
+def test_get_config_failure_raises_without_overwriting(mocker: "MockerFixture") -> None:
+    """get_config raises when loading fails, and never replaces a config file it couldn't read with defaults."""
     mock_load_config = mocker.patch("voxvibe.config.load_config")
     mock_load_config.side_effect = ConfigurationError("Config not found")
-    
+
     mock_create_default = mocker.patch("voxvibe.config.create_default_config")
-    mock_logger = mocker.patch("voxvibe.config.logger")
-    
-    result = get_config()
-    
-    # Should return default config
-    assert result == VoxVibeConfig()
-    mock_create_default.assert_called_once()
-    mock_logger.warning.assert_called_once()
+
+    with pytest.raises(ConfigurationError, match="Config not found"):
+        get_config()
+
+    mock_create_default.assert_not_called()
 
 
 def test_reload_config(mocker: "MockerFixture") -> None:
