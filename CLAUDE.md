@@ -195,9 +195,9 @@ For Wayland, you need to log out and log in again.
 - Dependencies and build settings
 - Entry point: `voxvibe = "voxvibe.main:main"`
 
-### `app/mise.toml`
-- Tool version management
-- Python 3.13.4, uv 0.7.13
+### `app/mise.toml` and `app/.python-version`
+- `mise.toml` pins only uv (`latest`)
+- `.python-version` sets Python 3.14 for uv's virtualenv (3.15 waits on onnxruntime wheels)
 
 ### `extension/metadata.json`
 - Extension UUID: `voxvibe@voxvibe.app`
