@@ -4,7 +4,7 @@ import numpy as np
 import pytest
 
 from voxvibe.config import FasterWhisperConfig, TranscriptionConfig
-from voxvibe.transcriber import Transcriber
+from voxvibe.transcription.whisper_transcriber import WhisperTranscriber
 
 if TYPE_CHECKING:
     from pytest_mock import MockerFixture
@@ -13,7 +13,7 @@ if TYPE_CHECKING:
 @pytest.fixture
 def mock_whisper_model(mocker: "MockerFixture"):
     """Mock WhisperModel to avoid loading actual models."""
-    mock = mocker.patch('voxvibe.transcriber.WhisperModel')
+    mock = mocker.patch('voxvibe.transcription.whisper_transcriber.WhisperModel')
     model_instance = mocker.MagicMock()
     mock.return_value = model_instance
     return model_instance
@@ -21,13 +21,13 @@ def mock_whisper_model(mocker: "MockerFixture"):
 
 @pytest.fixture  
 def transcriber(mock_whisper_model):
-    """Create a Transcriber instance with mocked model."""
-    return Transcriber()
+    """Create a WhisperTranscriber instance with mocked model."""
+    return WhisperTranscriber(TranscriptionConfig())
 
 
 def test_transcriber_init_default_config(mock_whisper_model):
     """Test transcriber initialization with default config."""
-    transcriber = Transcriber()
+    transcriber = WhisperTranscriber(TranscriptionConfig())
     assert transcriber.config.backend == "faster-whisper"
     assert transcriber.config.faster_whisper.model == "base"
     assert transcriber.config.faster_whisper.language == "en"
@@ -35,12 +35,18 @@ def test_transcriber_init_default_config(mock_whisper_model):
     assert transcriber.config.faster_whisper.compute_type == "auto"
 
 
+def test_transcriber_requires_faster_whisper_config(mock_whisper_model):
+    """WhisperTranscriber has no default config: it needs one with faster_whisper settings."""
+    with pytest.raises(ValueError, match="faster_whisper"):
+        WhisperTranscriber()
+
+
 def test_transcriber_init_custom_config(mock_whisper_model):
     """Test transcriber initialization with custom config."""
     config = TranscriptionConfig(
         faster_whisper=FasterWhisperConfig(model="small", language="es", device="cpu")
     )
-    transcriber = Transcriber(config)
+    transcriber = WhisperTranscriber(config)
     assert transcriber.config.faster_whisper.model == "small"
     assert transcriber.config.faster_whisper.language == "es" 
     assert transcriber.config.faster_whisper.device == "cpu"
@@ -48,13 +54,13 @@ def test_transcriber_init_custom_config(mock_whisper_model):
 
 def test_load_model_auto_device_cpu(mocker: "MockerFixture"):
     """Test model loading with auto device selection (defaults to CPU)."""
-    mock_model = mocker.patch('voxvibe.transcriber.WhisperModel')
+    mock_model = mocker.patch('voxvibe.transcription.whisper_transcriber.WhisperModel')
     mocker.patch('os.path.expanduser', return_value="/home/user/.cache/whisper")
     
     config = TranscriptionConfig(
         faster_whisper=FasterWhisperConfig(device="auto", compute_type="auto")
     )
-    Transcriber(config)
+    WhisperTranscriber(config)
     
     mock_model.assert_called_once_with(
         "base",
@@ -66,13 +72,13 @@ def test_load_model_auto_device_cpu(mocker: "MockerFixture"):
 
 def test_load_model_explicit_device(mocker: "MockerFixture"):
     """Test model loading with explicit device and compute type."""
-    mock_model = mocker.patch('voxvibe.transcriber.WhisperModel')
+    mock_model = mocker.patch('voxvibe.transcription.whisper_transcriber.WhisperModel')
     mocker.patch('os.path.expanduser', return_value="/home/user/.cache/whisper")
     
     config = TranscriptionConfig(
         faster_whisper=FasterWhisperConfig(device="cuda", compute_type="float16")
     )
-    Transcriber(config)
+    WhisperTranscriber(config)
     
     mock_model.assert_called_once_with(
         "base",
@@ -244,12 +250,12 @@ def test_get_supported_languages(transcriber):
 
 def test_load_model_exception(mocker: "MockerFixture"):
     """Test model loading exception handling."""
-    mock_logger = mocker.patch('voxvibe.transcriber.logger')
-    mock_model = mocker.patch('voxvibe.transcriber.WhisperModel')
+    mock_logger = mocker.patch('voxvibe.transcription.whisper_transcriber.logger')
+    mock_model = mocker.patch('voxvibe.transcription.whisper_transcriber.WhisperModel')
     mock_model.side_effect = Exception("Model load failed")
     
     with pytest.raises(Exception):
-        Transcriber()
+        WhisperTranscriber(TranscriptionConfig())
     
     mock_logger.exception.assert_called_once()
 
