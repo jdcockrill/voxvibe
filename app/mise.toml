@@ -1,4 +1,2 @@
 [tools]
-uv = "0.7.13"
-python = "3.13.4"
-
+uv = "latest"
